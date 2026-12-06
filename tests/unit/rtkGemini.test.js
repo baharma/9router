@@ -4,6 +4,16 @@ import { compressMessages } from "../../open-sse/rtk/index.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 
+// git-diff is a DISABLED_FILTERS entry (lossy: drops diff context), so the Gemini
+// shapes are exercised with a log whose adjacent duplicates dedup-log collapses.
+const REPEATED_LOG_LINE = "retrying upstream connection to host-a.internal (backoff 250ms)";
+function makeNoisyLog() {
+  const lines = ["starting sync"];
+  for (let i = 0; i < 180; i++) lines.push(REPEATED_LOG_LINE);
+  lines.push("sync finished with 0 errors");
+  return lines.join("\n");
+}
+
 function makeLongDiff() {
   const lines = [
     "diff --git a/src/app.js b/src/app.js",
@@ -20,7 +30,7 @@ function makeLongDiff() {
 
 describe("Gemini & Antigravity format RTK support", () => {
   it("compresses tool results in Gemini/Vertex top-level contents[]", () => {
-    const diff = makeLongDiff();
+    const diff = makeNoisyLog();
     const geminiBody = {
       model: "gemini-2.5-flash",
       contents: [
@@ -48,18 +58,36 @@ describe("Gemini & Antigravity format RTK support", () => {
 
     expect(stats).not.toBeNull();
     expect(stats.hits.length).toBe(1);
-    expect(stats.hits[0].filter).toBe("git-diff");
+    expect(stats.hits[0].filter).toBe("dedup-log");
     expect(stats.hits[0].shape).toBe("gemini-tool-result");
     expect(stats.bytesAfter).toBeLessThan(stats.bytesBefore);
 
     const compressed = geminiBody.contents[2].parts[0].functionResponse.response.result.result;
     expect(compressed.length).toBeLessThan(diff.length);
-    expect(compressed).toContain("lines truncated");
-    expect(compressed).not.toContain("DIFF_MARKER_150_");
+    expect(compressed).toContain("duplicate lines");
+    expect(compressed.split(REPEATED_LOG_LINE).length - 1).toBe(1);
+  });
+
+  it("leaves git diffs untouched because the git-diff filter is disabled", () => {
+    const diff = makeLongDiff();
+    const body = {
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          role: "user",
+          parts: [{ functionResponse: { id: "call_1", name: "Bash", response: { result: { result: diff } } } }],
+        },
+      ],
+    };
+
+    const stats = compressMessages(body, true);
+
+    expect(stats.hits.length).toBe(0);
+    expect(body.contents[0].parts[0].functionResponse.response.result.result).toBe(diff);
   });
 
   it("compresses tool results in Antigravity/Gemini-CLI envelope (request.contents[])", () => {
-    const diff = makeLongDiff();
+    const diff = makeNoisyLog();
     const buildLines = [];
     for (let i = 1; i <= 20; i++) {
       buildLines.push(`npm warn deprecated pkg-${i}@1.0.0: no longer supported`);
@@ -101,14 +129,14 @@ describe("Gemini & Antigravity format RTK support", () => {
 
     expect(stats).not.toBeNull();
     expect(stats.hits.length).toBe(2);
-    expect(stats.hits.map((h) => h.filter)).toEqual(["git-diff", "build-output"]);
-    expect(antigravityBody.request.contents[0].parts[0].functionResponse.response.result.result).toContain("lines truncated");
+    expect(stats.hits.map((h) => h.filter)).toEqual(["dedup-log", "build-output"]);
+    expect(antigravityBody.request.contents[0].parts[0].functionResponse.response.result.result).toContain("duplicate lines");
     expect(antigravityBody.request.contents[0].parts[1].functionResponse.response.result).toContain("added 42 packages");
     expect(stats.bytesAfter).toBeLessThan(stats.bytesBefore);
   });
 
   it("compresses real translated Claude -> Antigravity and OpenAI -> Gemini payloads", () => {
-    const diff = makeLongDiff();
+    const diff = makeNoisyLog();
 
     const claudeSource = {
       model: "ag/gemini-3-flash",
@@ -138,8 +166,8 @@ describe("Gemini & Antigravity format RTK support", () => {
     const agStats = compressMessages(translatedAg, true);
     expect(agStats).not.toBeNull();
     expect(agStats.hits.length).toBe(1);
-    expect(agStats.hits[0].filter).toBe("git-diff");
-    expect(JSON.stringify(translatedAg)).not.toContain("DIFF_MARKER_150_");
+    expect(agStats.hits[0].filter).toBe("dedup-log");
+    expect(JSON.stringify(translatedAg).split(REPEATED_LOG_LINE).length - 1).toBe(1);
 
     const openaiSource = {
       model: "gemini/gemini-2.5-flash",
@@ -166,8 +194,8 @@ describe("Gemini & Antigravity format RTK support", () => {
     const geminiStats = compressMessages(translatedGemini, true);
     expect(geminiStats).not.toBeNull();
     expect(geminiStats.hits.length).toBe(1);
-    expect(geminiStats.hits[0].filter).toBe("git-diff");
-    expect(JSON.stringify(translatedGemini)).not.toContain("DIFF_MARKER_150_");
+    expect(geminiStats.hits[0].filter).toBe("dedup-log");
+    expect(JSON.stringify(translatedGemini).split(REPEATED_LOG_LINE).length - 1).toBe(1);
   });
 
   it("preserves error functionResponse payloads without compression", () => {

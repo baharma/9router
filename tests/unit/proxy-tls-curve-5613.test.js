@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const DEFAULT_CURVES = "X25519:prime256v1:secp384r1";
+const DEFAULT_CURVES = "X25519:P-256:P-384";
 const ENV_KEYS = [
   "NINEROUTER_TLS_ECDH_CURVE",
   "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
