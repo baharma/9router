@@ -67,6 +67,8 @@ const STRIP_RULES = [
   // (e.g. 0.2), so the model fails and a combo falls through to its next entry.
   // The Codex executor already drops it for the same models.
   { provider: "opencode-go", match: /^gpt-/i, drop: ["temperature"] },
+  // The OpenCode Go upstream rejects stop sequences for Muse Ember 1.1 Free.
+  { provider: "opencode-go", match: /^muse-ember-1\.1-free(?:\([^()]+\))?$/i, drop: ["stop"] },
   // Current OpenAI models (gpt-5.x / gpt-6.x) reject `max_tokens` with HTTP 400
   // ("Use 'max_completion_tokens' instead"). Clients send `max_tokens`, so rename it.
   { provider: "openai", renameParams: { max_tokens: "max_completion_tokens" } },

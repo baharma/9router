@@ -11,14 +11,16 @@
 // picker-source guards (see kenari-deepseek-vision-zed-modal.test.js).
 import fs from "fs";
 import { describe, it, expect, beforeAll } from "vitest";
+import { LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels.js";
 
 const fileUrl = new URL("../../src/shared/components/ModelSelectModal.js", import.meta.url);
 
 describe("ModelSelectModal passthrough branch prefers the live catalog", () => {
+  let src;
   let branch;
 
   beforeAll(() => {
-    const src = fs.readFileSync(fileUrl, "utf-8");
+    src = fs.readFileSync(fileUrl, "utf-8");
     const start = src.indexOf("if (providerInfo.passthroughModels) {");
     const end = src.indexOf("} else if (isCustomProvider) {");
     expect(start).toBeGreaterThan(-1);
@@ -26,14 +28,14 @@ describe("ModelSelectModal passthrough branch prefers the live catalog", () => {
     branch = src.slice(start, end);
   });
 
-  it("reads liveModelsByProvider for passthrough providers", () => {
-    expect(branch).toContain("liveModelsByProvider[providerId]");
+  it("reads the shared live-first catalog for passthrough providers", () => {
+    expect(branch).toContain("const hardcoded = catalog");
+    expect(LIVE_CATALOG_PROVIDERS).toContain("commandcode");
   });
 
   it("falls back to the static registry only when the live list is empty", () => {
-    expect(branch).toContain(
-      "liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId)"
-    );
+    expect(src).toContain("LIVE_CATALOG_PROVIDERS.includes(providerId) && liveModelsByProvider[providerId]");
+    expect(src).toContain("const catalog = live?.length ? live : getModelsByProviderId(providerId)");
   });
 
   it("keeps live capability fields for the selector badges", () => {

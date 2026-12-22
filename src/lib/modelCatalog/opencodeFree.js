@@ -4,6 +4,12 @@ import { getCapabilitiesForModel, PROVIDER_CAPABILITIES } from "open-sse/provide
 const CATALOG_TTL_MS = 60_000;
 const UNAVAILABLE_IDS = new Set(["deepseek-v4-flash-free"]);
 let catalog;
+let lastGood = [];
+
+export function resetOpenCodeFreeModels() {
+  catalog = undefined;
+  lastGood = [];
+}
 
 async function fetchModels() {
   const provider = AI_PROVIDERS.opencode;
@@ -13,10 +19,10 @@ async function fetchModels() {
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
-    if (!response.ok) return [];
+    if (!response.ok) return lastGood;
     const data = await response.json();
     const raw = Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
-    return raw.flatMap((model) => {
+    const models = raw.flatMap((model) => {
       const id = model?.id || model?.name;
       if (typeof id !== "string" || (id !== "big-pickle" && !id.endsWith("-free")) || UNAVAILABLE_IDS.has(id)) return [];
 
@@ -34,8 +40,11 @@ async function fetchModels() {
       if (model.capabilities?.tools?.supported) capabilities.tools = true;
       return [{ id, name: model.name || id, capabilities }];
     });
+    lastGood = models;
+    return models;
   } catch {
-    return [];
+    // Keep serving the last good catalog; the TTL below also backs off failed fetches.
+    return lastGood;
   }
 }
 
