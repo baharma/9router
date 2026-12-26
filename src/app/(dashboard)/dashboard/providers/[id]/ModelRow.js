@@ -1,28 +1,21 @@
 import PropTypes from "prop-types";
 import { CapacityBadges } from "@/shared/components";
+import { ModelTestResult, getModelTestRowStyle, modelTestResultShape } from "@/shared/components/ModelTestAll";
+import { MODEL_TEST_STATUS } from "@/shared/utils/modelTests";
 
-export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onDisable, caps, thinkingSuffix }) {
+export default function ModelRow({ model, fullModel, alias, copied, onCopy, testResult, isCustom, isFree, onDeleteAlias, onTest, onDisable, caps, thinkingSuffix }) {
   const displayModel = thinkingSuffix ? `${fullModel}(${thinkingSuffix})` : fullModel;
-  const borderColor = testStatus === "ok"
-    ? "border-green-500/40"
-    : testStatus === "error"
-    ? "border-red-500/40"
-    : "border-border";
-
-  const iconColor = testStatus === "ok"
-    ? "#22c55e"
-    : testStatus === "error"
-    ? "#ef4444"
-    : undefined;
+  const isTesting = testResult?.status === MODEL_TEST_STATUS.TESTING;
+  const rowStyle = getModelTestRowStyle(testResult);
 
   return (
-    <div className={`group w-full sm:w-auto min-w-0 max-w-full rounded-lg border px-3 py-2 ${borderColor} hover:bg-sidebar/50`}>
+    <div className={`group w-full sm:w-auto min-w-0 max-w-full rounded-lg border px-3 py-2 ${rowStyle.border} hover:bg-sidebar/50`}>
       <div className="flex min-w-0 items-start gap-2 sm:items-center">
         <span
           className="material-symbols-outlined shrink-0 text-base mt-0.5 sm:mt-0"
-          style={iconColor ? { color: iconColor } : undefined}
+          style={rowStyle.iconColor ? { color: rowStyle.iconColor } : undefined}
         >
-          {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
+          {rowStyle.icon}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <code className="w-fit max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px] sm:truncate">{displayModel}</code>
@@ -30,6 +23,7 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
             {model.name && <span className="break-all sm:truncate text-[9px] italic text-text-muted/70">{model.name}</span>}
             <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
           </span>
+          <ModelTestResult result={testResult} />
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {onTest && (
@@ -100,12 +94,11 @@ ModelRow.propTypes = {
   alias: PropTypes.string,
   copied: PropTypes.string,
   onCopy: PropTypes.func.isRequired,
-  testStatus: PropTypes.oneOf(["ok", "error"]),
+  testResult: modelTestResultShape,
   isCustom: PropTypes.bool,
   isFree: PropTypes.bool,
   onDeleteAlias: PropTypes.func,
   onTest: PropTypes.func,
-  isTesting: PropTypes.bool,
   onDisable: PropTypes.func,
   caps: PropTypes.object,
   thinkingSuffix: PropTypes.string,

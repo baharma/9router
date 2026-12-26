@@ -3,28 +3,20 @@
 import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
+import { ModelTestResult, getModelTestRowStyle, modelTestResultShape } from "@/shared/components/ModelTestAll";
+import { MODEL_TEST_STATUS } from "@/shared/utils/modelTests";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting }) {
-  const testStatus = testResult ? (testResult.ok ? "ok" : "error") : null;
-  const borderColor = testStatus === "ok"
-    ? "border-green-500/40"
-    : testStatus === "error"
-    ? "border-red-500/40"
-    : "border-border";
-
-  const iconColor = testStatus === "ok"
-    ? "#22c55e"
-    : testStatus === "error"
-    ? "#ef4444"
-    : undefined;
+function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult }) {
+  const isTesting = testResult?.status === MODEL_TEST_STATUS.TESTING;
+  const rowStyle = getModelTestRowStyle(testResult);
 
   return (
-    <div className={`flex items-center gap-3 p-3 rounded-lg border ${borderColor} hover:bg-sidebar/50`}>
+    <div className={`flex items-center gap-3 p-3 rounded-lg border ${rowStyle.border} hover:bg-sidebar/50`}>
       <span
         className="material-symbols-outlined text-base text-text-muted"
-        style={iconColor ? { color: iconColor } : undefined}
+        style={rowStyle.iconColor ? { color: rowStyle.iconColor } : undefined}
       >
-        {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
+        {rowStyle.icon}
       </span>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium truncate">{modelId}</p>
@@ -60,9 +52,9 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
             </div>
           )}
         </div>
-        {testStatus === "error" && !isTesting && (
-          <p role="status" className="mt-1 break-words text-xs text-red-500">{testResult.error}</p>
-        )}
+        <div className="mt-1 empty:hidden">
+          <ModelTestResult result={testResult} />
+        </div>
       </div>
       <button
         onClick={onDeleteAlias}
@@ -75,32 +67,10 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, testResults, onTest }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [testingModelId, setTestingModelId] = useState(null);
-  const [modelTestResults, setModelTestResults] = useState({});
-
-  const handleTestModel = async (modelId) => {
-    if (testingModelId) return;
-    setTestingModelId(modelId);
-    try {
-      const res = await fetch("/api/models/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
-      });
-      const data = await res.json();
-      const ok = res.ok && data.ok === true;
-      const error = ok ? null : data.error || `Model test failed (HTTP ${res.status})`;
-      setModelTestResults((prev) => ({ ...prev, [modelId]: { ok, error } }));
-    } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: { ok: false, error: "Model test failed" } }));
-    } finally {
-      setTestingModelId(null);
-    }
-  };
 
   const allModels = getProviderCustomModelRows({
     customModels,
@@ -209,9 +179,8 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               copied={copied}
               onCopy={onCopy}
               onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
-              onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
-              testResult={modelTestResults[id]}
-              isTesting={testingModelId === id}
+              onTest={onTest && (() => onTest(id))}
+              testResult={testResults[id]}
             />
           ))}
         </div>
@@ -235,4 +204,6 @@ CompatibleModelsSection.propTypes = {
     isActive: PropTypes.bool,
   })).isRequired,
   isAnthropic: PropTypes.bool,
+  testResults: PropTypes.objectOf(modelTestResultShape).isRequired,
+  onTest: PropTypes.func,
 };

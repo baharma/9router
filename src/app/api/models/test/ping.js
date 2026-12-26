@@ -67,7 +67,24 @@ async function getInternalHeaders(model) {
   return headers;
 }
 
+const PING_TIMEOUT_MS = 15000;
+// Image generation routinely needs longer than a chat reply.
+const IMAGE_PING_TIMEOUT_MS = 60000;
+
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
+  const timeoutMs = kind === "image" ? IMAGE_PING_TIMEOUT_MS : PING_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const start = Date.now();
+  try {
+    const result = await sendPing(model, kind, baseUrl, timeout);
+    if (result.ok || !timeout.aborted) return result;
+  } catch (error) {
+    if (!timeout.aborted) throw error;
+  }
+  return { ok: false, latencyMs: Date.now() - start, error: `No response within ${timeoutMs / 1000}s`, status: 504 };
+}
+
+async function sendPing(model, kind, baseUrl, signal) {
   // Chat strips the context marker before enforcing key access.
   const accessModel = kind === "llm" ? stripModelContextMarker(model).model : model;
   const headers = await getInternalHeaders(accessModel);
@@ -78,7 +95,7 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
       method: "POST",
       headers,
       body: JSON.stringify({ model, input: "test" }),
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     const latencyMs = Date.now() - start;
     const rawText = await res.text().catch(() => "");
@@ -101,7 +118,7 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
       method: "POST",
       headers,
       body: JSON.stringify({ model, prompt: "test" }),
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     const latencyMs = Date.now() - start;
     const rawText = await res.text().catch(() => "");
@@ -130,7 +147,7 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
       method: "POST",
       headers: Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-type")),
       body: form,
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     const latencyMs = Date.now() - start;
     const rawText = await res.text().catch(() => "");
@@ -142,8 +159,8 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
       return { ok: false, latencyMs, error: `HTTP ${res.status}${detail ? `: ${String(detail).slice(0, 240)}` : ""}`, status: res.status };
     }
 
-    const text = typeof parsed?.text === "string" ? parsed.text : "";
-    if (!text.trim()) {
+    // The sample is silence, so an empty transcript is the correct answer.
+    if (typeof parsed?.text !== "string") {
       return { ok: false, latencyMs, status: res.status, error: "Provider returned no transcription text for this model" };
     }
     return { ok: true, latencyMs, error: null, status: res.status };
@@ -175,7 +192,7 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
               },
             }),
       }),
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     const latencyMs = Date.now() - start;
     const rawText = await res.text().catch(() => "");
@@ -217,7 +234,7 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
       stream: false,
       messages: [{ role: "user", content: "hi" }],
     }),
-    signal: AbortSignal.timeout(15000),
+    signal,
   });
   const latencyMs = Date.now() - start;
 

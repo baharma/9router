@@ -11,6 +11,8 @@ import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
+import { useModelTests } from "@/shared/hooks/useModelTests";
+import { ModelTestAllButton, ModelTestSummary } from "@/shared/components/ModelTestAll";
 import { translate } from "@/i18n/runtime";
 import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
@@ -69,9 +71,7 @@ export default function ProviderDetailPage() {
   const [modelAliases, setModelAliases] = useState({});
   const [customModels, setCustomModels] = useState([]);
   const [headerImgError, setHeaderImgError] = useState(false);
-  const [modelTestResults, setModelTestResults] = useState({});
-  const [modelsTestError, setModelsTestError] = useState("");
-  const [testingModelIds, setTestingModelIds] = useState(() => new Set());
+  const modelTests = useModelTests();
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
   const [selectedConnectionIds, setSelectedConnectionIds] = useState([]);
   const [bulkProxyPoolId, setBulkProxyPoolId] = useState("__none__");
@@ -1185,25 +1185,31 @@ export default function ProviderDetailPage() {
     </Modal>
   );
 
-  const handleTestModel = async (modelId) => {
-    if (testingModelIds.has(modelId)) return;
-    setTestingModelIds((prev) => new Set(prev).add(modelId));
-    try {
-      const res = await fetch("/api/models/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
-      });
-      const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
-      setModelsTestError(data.ok ? "" : (data.error || "Model not reachable"));
-    } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
-      setModelsTestError("Network error");
-    } finally {
-      setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
-    }
-  };
+  // Combine hardcoded models with Kilo free models (deduplicated)
+  // Exclude non-llm models (embedding, tts, etc.) — they have dedicated pages under media-providers
+  const allModels = [
+    ...models,
+    ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
+  ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
+  const disabledSet = new Set(disabledModelIds);
+  const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
+  const customModelRows = getProviderCustomModelRows({
+    customModels,
+    modelAliases,
+    providerAlias: providerStorageAlias,
+    builtInModels: models,
+    type: "llm",
+  });
+
+  // Exactly the enabled models listed on this page, in display order.
+  const toTestTarget = (modelId) => ({ id: modelId, model: `${providerStorageAlias}/${modelId}`, kind: "llm" });
+  const canTestModels = connections.length > 0 || isFreeNoAuth;
+  const testTargets = canTestModels
+    ? [...new Set([...customModelRows, ...(isCompatible ? [] : displayModels)].map((m) => m.id))].map(toTestTarget)
+    : [];
+  const handleTestModel = canTestModels ? (modelId) => modelTests.testOne(toTestTarget(modelId)) : undefined;
+  const regionError = Object.values(modelTests.results)
+    .find((r) => /RegionError|hosted in China|regionNotAllowed/i.test(r.detail || ""))?.detail;
 
   const renderModelsSection = () => {
     if (isCompatible) {
@@ -1221,25 +1227,12 @@ export default function ProviderDetailPage() {
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           connections={connections}
           isAnthropic={isAnthropicCompatible}
+          testResults={modelTests.results}
+          onTest={handleTestModel}
         />
       );
     }
-    // Combine hardcoded models with Kilo free models (deduplicated)
-    // Exclude non-llm models (embedding, tts, etc.) — they have dedicated pages under media-providers
-    const allModels = [
-      ...models,
-      ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-    ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
-    const disabledSet = new Set(disabledModelIds);
-    const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
     const disabledDisplayModels = allModels.filter((m) => disabledSet.has(m.id));
-    const customModelRows = getProviderCustomModelRows({
-      customModels,
-      modelAliases,
-      providerAlias: providerStorageAlias,
-      builtInModels: models,
-      type: "llm",
-    });
 
     return (
       <div className="flex flex-wrap gap-3">
@@ -1260,9 +1253,8 @@ export default function ProviderDetailPage() {
                 handleDeleteAlias(model.alias);
               }
             }}
-            testStatus={modelTestResults[model.id]}
-            onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-            isTesting={testingModelIds.has(model.id)}
+            testResult={modelTests.results[model.id]}
+            onTest={handleTestModel && (() => handleTestModel(model.id))}
             isCustom
             isFree={false}
             caps={getCaps(`${providerId}/${model.id}`)}
@@ -1286,9 +1278,8 @@ export default function ProviderDetailPage() {
               onCopy={copy}
               onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
               onDeleteAlias={() => handleDeleteAlias(existingAlias)}
-              testStatus={modelTestResults[model.id]}
-              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-              isTesting={testingModelIds.has(model.id)}
+              testResult={modelTests.results[model.id]}
+              onTest={handleTestModel && (() => handleTestModel(model.id))}
               isFree={model.isFree}
               onDisable={() => handleDisableModel(model.id)}
               caps={getCaps(`${providerId}/${model.id}`)}
@@ -1819,9 +1810,9 @@ export default function ProviderDetailPage() {
 
       {/* Models */}
       <Card>
-        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <h2 className="flex h-9 items-center text-lg font-semibold">
+            <h2 className="flex h-9 items-center whitespace-nowrap text-lg font-semibold">
               {"Available Models"}
             </h2>
             {providerThinkingLevels && (
@@ -1845,14 +1836,9 @@ export default function ProviderDetailPage() {
               </div>
             )}
           </div>
-          {!isCompatible && (() => {
-            const allIds = [
-              ...models,
-              ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-            ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => m.id);
-            const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
-            return (
-              <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!isCompatible && (
+              <>
                 {catalogId && (
                   <>
                     {lastModelSync && (
@@ -1870,44 +1856,40 @@ export default function ProviderDetailPage() {
                     Active All
                   </Button>
                 )}
-                {activeIds.length > 0 && (
-                  <Button size="sm" variant="secondary" icon="block" onClick={() => handleDisableAll(activeIds)}>
+                {displayModels.length > 0 && (
+                  <Button size="sm" variant="secondary" icon="block" onClick={() => handleDisableAll(displayModels.map((m) => m.id))}>
                     Disable All
                   </Button>
                 )}
-              </div>
-            );
-          })()}
-        </div>
-        {!!modelsTestError && (
-          <div className="mb-3">
-            <p className="text-xs text-red-500 break-words">{modelsTestError}</p>
-            {/RegionError|hosted in China|regionNotAllowed/i.test(modelsTestError) && (() => {
-              const str = typeof modelsTestError === "string" ? modelsTestError : JSON.stringify(modelsTestError);
-              const linkMatch = str.match(/https:\/\/opencode\.ai\/workspace\/[^\s"')]+/);
-              const wrkMatch = str.match(/wrk_[0-9A-Za-z]+/);
-              const targetUrl = linkMatch
-                ? (linkMatch[0].endsWith("/go") ? linkMatch[0] : `${linkMatch[0]}/go`)
-                : wrkMatch
-                  ? `https://opencode.ai/workspace/${wrkMatch[0]}/go`
-                  : "https://opencode.ai";
-
-              return (
-                <div className="mt-1.5">
-                  <a
-                    href={targetUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 hover:bg-amber-500/20 dark:text-amber-400 transition-colors"
-                  >
-                    <span>Allow China-hosted models</span>
-                    <span className="material-symbols-outlined text-[13px]">open_in_new</span>
-                  </a>
-                </div>
-              );
-            })()}
+              </>
+            )}
+            <ModelTestAllButton targets={testTargets} run={modelTests.run} onTestAll={modelTests.testAll} onStop={modelTests.stop} />
           </div>
-        )}
+        </div>
+        <ModelTestSummary targets={testTargets} run={modelTests.run} error={modelTests.error} />
+        {regionError && (() => {
+          const linkMatch = regionError.match(/https:\/\/opencode\.ai\/workspace\/[^\s"')]+/);
+          const wrkMatch = regionError.match(/wrk_[0-9A-Za-z]+/);
+          const targetUrl = linkMatch
+            ? (linkMatch[0].endsWith("/go") ? linkMatch[0] : `${linkMatch[0]}/go`)
+            : wrkMatch
+              ? `https://opencode.ai/workspace/${wrkMatch[0]}/go`
+              : "https://opencode.ai";
+
+          return (
+            <div className="mb-3">
+              <a
+                href={targetUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 hover:bg-amber-500/20 dark:text-amber-400 transition-colors"
+              >
+                <span>Allow China-hosted models</span>
+                <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+              </a>
+            </div>
+          );
+        })()}
         {!!liveModelsError && (
           <p className="text-xs text-red-500 mb-3 break-words">{liveModelsError}</p>
         )}

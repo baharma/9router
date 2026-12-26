@@ -8,21 +8,25 @@ import { Card, Button, Modal } from "@/shared/components";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getProviderAlias } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useModelTests } from "@/shared/hooks/useModelTests";
+import { ModelTestAllButton, ModelTestResult, ModelTestSummary, getModelTestRowStyle, modelTestResultShape } from "@/shared/components/ModelTestAll";
+import { MODEL_TEST_STATUS } from "@/shared/utils/modelTests";
 
 // ── ModelRow ───────────────────────────────────────────────────
-export function ModelRow({ model, fullModel, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting }) {
-  const borderColor = testStatus === "ok" ? "border-green-500/40" : testStatus === "error" ? "border-red-500/40" : "border-border";
-  const iconColor = testStatus === "ok" ? "#22c55e" : testStatus === "error" ? "#ef4444" : undefined;
+export function ModelRow({ model, fullModel, copied, onCopy, testResult, isCustom, isFree, onDeleteAlias, onTest }) {
+  const isTesting = testResult?.status === MODEL_TEST_STATUS.TESTING;
+  const rowStyle = getModelTestRowStyle(testResult);
 
   return (
-    <div className={`group px-3 py-2 rounded-lg border ${borderColor} hover:bg-sidebar/50`}>
+    <div className={`group px-3 py-2 rounded-lg border ${rowStyle.border} hover:bg-sidebar/50`}>
       <div className="flex items-center gap-2">
-        <span className="material-symbols-outlined text-base" style={iconColor ? { color: iconColor } : undefined}>
-          {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
+        <span className="material-symbols-outlined text-base" style={rowStyle.iconColor ? { color: rowStyle.iconColor } : undefined}>
+          {rowStyle.icon}
         </span>
         <div className="flex flex-col gap-1">
           <code className="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{fullModel}</code>
           {model.name && <span className="text-[9px] text-text-muted/70 italic pl-1">{model.name}</span>}
+          <ModelTestResult result={testResult} />
         </div>
         {onTest && (
           <div className="relative group/btn">
@@ -60,12 +64,11 @@ ModelRow.propTypes = {
   fullModel: PropTypes.string.isRequired,
   copied: PropTypes.string,
   onCopy: PropTypes.func.isRequired,
-  testStatus: PropTypes.oneOf(["ok", "error"]),
+  testResult: modelTestResultShape,
   isCustom: PropTypes.bool,
   isFree: PropTypes.bool,
   onDeleteAlias: PropTypes.func,
   onTest: PropTypes.func,
-  isTesting: PropTypes.bool,
 };
 
 // ── AddCustomModelModal ────────────────────────────────────────
@@ -114,9 +117,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
   const { copied, copy } = useCopyToClipboard();
   const [modelAliases, setModelAliases] = useState({});
   const [customModels, setCustomModels] = useState([]);
-  const [modelTestResults, setModelTestResults] = useState({});
-  const [testingModelId, setTestingModelId] = useState(null);
-  const [testError, setTestError] = useState("");
+  const modelTests = useModelTests();
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
 
   const providerAlias = providerAliasOverride || getProviderAlias(providerId);
@@ -181,24 +182,6 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
     } catch (e) { console.log("delete custom model error:", e); }
   };
 
-  const handleTestModel = async (modelId) => {
-    if (testingModelId) return;
-    setTestingModelId(modelId);
-    try {
-      const res = await fetch("/api/models/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerAlias}/${modelId}`, kind: kindFilter }),
-      });
-      const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
-      setTestError(data.ok ? "" : (data.error || "Model not reachable"));
-    } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
-      setTestError("Network error");
-    } finally { setTestingModelId(null); }
-  };
-
   // Built-in models — filter by kindFilter if provided
   const allBuiltIn = getModelsByProviderId(providerId);
   const builtInModels = kindFilter
@@ -217,13 +200,18 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
 
   const displayModels = applyQoderModelNames(builtInModels, customModels, providerAlias);
 
+  // Exactly the models listed on this card, in display order.
+  const toTestTarget = (modelId) => ({ id: modelId, model: `${providerAlias}/${modelId}`, kind: effectiveType });
+  const testTargets = [...displayModels, ...myCustomModels].map((m) => toTestTarget(m.id));
+
   return (
     <>
       <Card>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Models{kindFilter ? ` — ${kindFilter.toUpperCase()}` : ""}</h2>
+          <ModelTestAllButton targets={testTargets} kind={effectiveType} run={modelTests.run} onTestAll={modelTests.testAll} onStop={modelTests.stop} />
         </div>
-        {testError && <p className="text-xs text-red-500 mb-3 break-words">{testError}</p>}
+        <ModelTestSummary targets={testTargets} kind={effectiveType} run={modelTests.run} error={modelTests.error} />
 
         <div className="flex flex-wrap gap-3">
           {displayModels.map((model) => {
@@ -239,9 +227,8 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
                 onCopy={copy}
                 onSetAlias={(alias) => handleSetAlias(model.id, alias)}
                 onDeleteAlias={() => handleDeleteAlias(existingAlias)}
-                testStatus={modelTestResults[model.id]}
-                onTest={() => handleTestModel(model.id)}
-                isTesting={testingModelId === model.id}
+                testResult={modelTests.results[model.id]}
+                onTest={() => modelTests.testOne(toTestTarget(model.id))}
                 isFree={model.isFree}
               />
             );
@@ -256,9 +243,8 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
               onCopy={copy}
               onSetAlias={() => {}}
               onDeleteAlias={() => handleDeleteCustomModel(model.id)}
-              testStatus={modelTestResults[model.id]}
-              onTest={() => handleTestModel(model.id)}
-              isTesting={testingModelId === model.id}
+              testResult={modelTests.results[model.id]}
+              onTest={() => modelTests.testOne(toTestTarget(model.id))}
               isCustom
             />
           ))}
